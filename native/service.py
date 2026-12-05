@@ -280,6 +280,7 @@ class NativeService:
         raise error
 
     async def _execute_search(self, operation_id, connection, request):
+        started = time.monotonic()
         submitted = completed = False
         try:
             async with self.search_semaphore:
@@ -296,32 +297,41 @@ class NativeService:
                     kind="search_result",
                     operation_id=operation_id,
                     status="succeeded",
+                    duration_ms=round((time.monotonic() - started) * 1000, 2),
                     connection=connection_info(connection),
                 )
         except asyncio.CancelledError:
+            state = "result_unavailable" if completed else ("needs_reconciliation" if submitted else "cancelled")
             await self.store.settle(
                 operation_id,
                 int(completed),
                 int(submitted and not completed),
-                status="result_unavailable"
-                if completed
-                else ("needs_reconciliation" if submitted else "cancelled"),
+                status=state,
                 error={"category": "interrupted", "message": "Search interrupted; no automatic resubmission"},
+            )
+            self.diagnostics.add(
+                kind="search_result", operation_id=operation_id, status=state, exit_reason="cancelled",
+                submitted=submitted, completed=completed,
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
             )
             raise
         except Exception as exc:
             error = _error(exc, ambiguous=submitted)
             pending = int(submitted and not completed and error.ambiguous)
+            state = "result_unavailable" if completed else ("needs_reconciliation" if pending else "failed")
             await self.store.settle(
                 operation_id,
                 int(completed),
                 pending,
-                status="result_unavailable"
-                if completed
-                else ("needs_reconciliation" if pending else "failed"),
+                status=state,
                 error=error.to_dict(),
             )
             await self._record_error(connection, "search", error)
+            self.diagnostics.add(
+                kind="search_result", operation_id=operation_id, status=state,
+                submitted=submitted, completed=completed, error=safe_error(error, connection),
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
+            )
         finally:
             self._finish_notice(operation_id)
 
@@ -498,6 +508,7 @@ class NativeService:
                 self.queue.task_done()
 
     async def _run_image(self, operation_id, connection):
+        started = time.monotonic()
         op = await self.store.get(operation_id)
         request = ImageRequest(**op["request"]["options"])
         assets = [InputAsset(**item) for item in op["request"]["assets"]]
@@ -536,11 +547,13 @@ class NativeService:
             await self._deliver(operation_id)
             final = await self.store.get(operation_id)
             self.diagnostics.add(
+                self.events.get(operation_id),
                 kind="image_result",
                 task_id=operation_id,
                 status=final["status"],
                 generated=final["actual"],
                 delivery_status=final["delivery_status"],
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
                 connection=connection_info(connection),
             )
         except asyncio.CancelledError:
@@ -556,6 +569,11 @@ class NativeService:
                     "category": "interrupted",
                     "message": "Task interrupted; paid requests will not be repeated",
                 },
+            )
+            self.diagnostics.add(
+                self.events.get(operation_id), kind="image_result", task_id=operation_id,
+                status=state, generated=actual,
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
             )
             raise
         except Exception as exc:
@@ -576,10 +594,12 @@ class NativeService:
                 operation_id, actual, pending, status=state, error=error.to_dict(), next_index=resolved
             )
             self.diagnostics.add(
+                self.events.get(operation_id),
                 kind="image_result",
                 task_id=operation_id,
                 status=state,
                 generated=actual,
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
                 error=safe_error(error, connection),
                 connection=connection_info(connection),
             )
@@ -665,17 +685,27 @@ class NativeService:
         event = self.events.get(operation_id)
         if event is None or self.delivery is None:
             await self.store.update(operation_id, delivery_status="unavailable_after_restart")
+            self.diagnostics.add(
+                event, kind="image_delivery", task_id=operation_id, state="unavailable_after_restart",
+            )
             return
         await self.store.update(operation_id, delivery_status="sending")
+        started = time.monotonic()
+        status = "unknown"
         try:
             await self.delivery(event, [Artifact(**item) for item in op["artifacts"]])
         except asyncio.CancelledError:
-            await self.store.update(operation_id, delivery_status="unknown")
             raise
         except Exception:
-            await self.store.update(operation_id, delivery_status="unknown")
+            pass
         else:
-            await self.store.update(operation_id, delivery_status="sent")
+            status = "sent"
+        finally:
+            await self.store.update(operation_id, delivery_status=status)
+            self.diagnostics.add(
+                event, kind="image_delivery", task_id=operation_id, state=status,
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
+            )
 
     async def _notify_failure(self, operation_id, connection):
         op = await self.store.get(operation_id)

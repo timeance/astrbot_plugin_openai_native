@@ -251,3 +251,27 @@ def test_export_archive_excludes_other_files(tmp_path):
     with diagnostics.export_archive() as stream, ZipFile(stream) as archive:
         assert set(archive.namelist()) == {"diagnostics.jsonl", "runtime.json"}
         assert b"PRIVATE_TOKEN" not in archive.read("diagnostics.jsonl")
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("PRIVATE_PLATFORM_ERROR")])
+async def test_image_delivery_diagnostic_is_separate_from_generation(
+    tmp_path, event_factory, png_data, failure,
+):
+    from native.models import RemoteImage
+
+    service = await make_service(tmp_path)
+    service.delivery = AsyncMock(side_effect=failure)
+    service.image_adapter.generate = AsyncMock(return_value=ImageBatch([RemoteImage(data=png_data)]))
+    try:
+        task = await service.submit_image(event_factory(), ImageRequest("test", action="generate"), deliver=True)
+        await service.queue.join()
+        state = await service.get_task(event_factory(), task.task_id)
+        assert state["status"] == "succeeded" and state["generated"] == 1
+        rows = service.diagnostics.snapshot()
+        delivery = next(row for row in rows if row["kind"] == "image_delivery")
+        assert delivery["state"] == ("unknown" if failure else "sent")
+        assert delivery["task_id"] == task.task_id and delivery["duration_ms"] >= 0
+        assert next(row for row in rows if row["kind"] == "image_result")["duration_ms"] >= 0
+        assert "PRIVATE_" not in json.dumps(rows)
+    finally:
+        await service.close()

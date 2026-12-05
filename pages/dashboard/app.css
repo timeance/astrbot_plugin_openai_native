@@ -1,19 +1,38 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 :root {
   color-scheme: dark;
-  --bg: #0B1120; --surface: #121B30; --surface-alt: #17223A; --input: #0E1729;
-  --text: #E5EDF9; --muted: #A7B6CE; --border: #2B3B58; --accent: #8AB4F8;
-  --accent-text: #0B1120; --accent-soft: #1B3053; --success: #83D5B4; --warning: #EFCB82;
-  --error: #FFA9AE; --error-bg: #321F30; --warning-bg: #2B2828; --focus: #B6D2FF;
+  --fallback-bg: #0B1120; --fallback-surface: #121B30; --surface-alt: #17223A; --input: #0E1729;
+  --fallback-text: #E5EDF9; --fallback-muted: #A7B6CE; --fallback-border: #2B3B58; --fallback-accent: #8AB4F8;
+  --fallback-accent-text: #0B1120; --accent-soft: #1B3053; --success: #83D5B4; --warning: #EFCB82;
+  --fallback-error: #FFA9AE; --error-bg: #321F30; --warning-bg: #2B2828; --focus: #B6D2FF;
+  --bg: var(--fallback-bg); --surface: var(--fallback-surface); --text: var(--fallback-text);
+  --muted: var(--fallback-muted); --border: var(--fallback-border); --accent: var(--fallback-accent);
+  --accent-text: var(--fallback-accent-text); --error: var(--fallback-error);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
   font-size: 14px;
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #EFF3FA; --surface: #FFFFFF; --surface-alt: #E8EEF8; --input: #F8FAFE;
-  --text: #15233D; --muted: #536581; --border: #CAD5E6; --accent: #295CA7;
-  --accent-text: #FFFFFF; --accent-soft: #DFEAFB; --success: #176A50; --warning: #7A530F;
-  --error: #AD263D; --error-bg: #FFF0F2; --warning-bg: #FFF7E6; --focus: #295CA7;
+  --fallback-bg: #EFF3FA; --fallback-surface: #FFFFFF; --surface-alt: #E8EEF8; --input: #F8FAFE;
+  --fallback-text: #15233D; --fallback-muted: #536581; --fallback-border: #CAD5E6; --fallback-accent: #295CA7;
+  --fallback-accent-text: #FFFFFF; --accent-soft: #DFEAFB; --success: #176A50; --warning: #7A530F;
+  --fallback-error: #AD263D; --error-bg: #FFF0F2; --warning-bg: #FFF7E6; --focus: #295CA7;
+}
+:root[data-theme-mode="host"] {
+  --bg: var(--astrbot-color-background, var(--fallback-bg));
+  --surface: var(--astrbot-color-surface, var(--fallback-surface));
+  --surface-alt: color-mix(in srgb, var(--surface) 92%, var(--text));
+  --input: var(--surface);
+  --text: var(--astrbot-color-text, var(--fallback-text));
+  --muted: var(--astrbot-color-text-secondary, var(--fallback-muted));
+  --border: var(--astrbot-color-border, var(--fallback-border));
+  --accent: var(--astrbot-color-primary, var(--fallback-accent));
+  --accent-text: var(--astrbot-color-on-primary, var(--fallback-accent-text));
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --error: var(--astrbot-color-error, var(--fallback-error));
+  --error-bg: color-mix(in srgb, var(--error) 12%, var(--surface));
+  --warning-bg: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  --focus: var(--accent);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -159,7 +178,7 @@ dialog::backdrop { background: rgb(0 0 0 / 65%); }
   .gallery-meta .meta { font-size: 11px; }
   .filter-bar label { min-width: 0; flex: 1; }
   .surface { padding: 15px 14px; }
-  .section-heading { align-items: flex-start; }
+  .section-heading { align-items: flex-start; flex-wrap: wrap; }
   .section-heading > .button { max-width: 110px; }
   .reset-row { align-items: flex-start; flex-direction: column; gap: 10px; }
   .save-bar { padding-bottom: max(14px, env(safe-area-inset-bottom)); }

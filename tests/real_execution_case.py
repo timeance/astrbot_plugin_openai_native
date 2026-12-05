@@ -18,7 +18,7 @@ from functools import partial
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import jsonschema
@@ -371,7 +371,9 @@ async def check_gif_command(plugin, upstream, data_dir):
         if item.handler_module_path == bridge.__name__ and item.handler_name == "gif_command"
     ))
     handler.handler = partial(plugin.gif_command)
-    metadata = SimpleNamespace(name="openai_native", display_name="OpenAI 原生能力")
+    metadata = SimpleNamespace(
+        name="openai_native", display_name="OpenAI 原生能力", plugin_id="openai_native",
+    )
     previous = star_map.get(handler.handler_module_path)
     star_map[handler.handler_module_path] = metadata
     event.set_extra("activated_handlers", [handler])
@@ -426,7 +428,12 @@ async def check_persona_permissions(plugin, upstream):
     assert (await plugin.build_tools(event)).empty()  # Real PersonaManager resolver, custom-agent path.
     request_tools = await filtered_tools(plugin, event, ToolSet())
     assert request_tools.empty()
-    assert (await plugin.build_tools(event)).empty()  # Snapshot must not resurrect excluded tools.
+    with patch.object(
+        plugin.context.persona_manager,
+        "resolve_selected_persona",
+        side_effect=AssertionError("Snapshot must retain the request's persona permissions"),
+    ):
+        assert (await plugin.build_tools(event)).empty()
     partial_event = FakeEvent("persona-search-only", text="请搜索 AstrBot executor")
     persona["tools"] = ["openai_web_search"]
     partial_tools = await plugin.build_tools(partial_event)
@@ -485,9 +492,8 @@ async def run(case, data_dir):
         "agent_runner": {"runner_type": "local", "config": {"persona": {"persona_id": "executor"}}},
         "agent": {"runtime": "astrbot", "config": {"persona": {"persona_id": "executor"}}},
     }
-    context.persona_manager = PersonaManager(
-        db_helper, SimpleNamespace(default_conf=config, get_conf=lambda umo: config)
-    )
+    context.astrbot_config_mgr = SimpleNamespace(default_conf=config, get_conf=lambda umo: config)
+    context.persona_manager = PersonaManager(db_helper, context.astrbot_config_mgr)
     context.persona_manager.personas_v3 = [
         {**deepcopy(DEFAULT_PERSONALITY), "name": "executor", "tools": None}
     ]

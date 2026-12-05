@@ -10,7 +10,7 @@ import json
 import os
 import re
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from pathlib import Path
 from types import MethodType, ModuleType, SimpleNamespace
@@ -553,6 +553,9 @@ def actual_host(monkeypatch, setup_page):
             "PluginRequest": web.PluginRequest,
             "bind_request_context": namespace["bind_request_context"],
             "run_maybe_async": run_maybe_async,
+            # This isolated fixture has no loaded plugin ownership to bind.
+            "plugin_scope": nullcontext,
+            "plugin_id_for_callback": lambda callback: None,
         },
     )["_call_plugin_extension"]
 

@@ -6,6 +6,7 @@ import json
 import re
 from copy import copy, deepcopy
 from dataclasses import asdict, is_dataclass
+from inspect import signature
 from typing import Any
 
 from astrbot.api import AstrBotConfig, logger
@@ -97,7 +98,7 @@ def filter_tool_set(original: ToolSet, available: dict, settings: Settings) -> T
     PLUGIN_NAME,
     "OpenAI Native contributors",
     "OpenAI 原生搜索、生图、编辑和 GIF",
-    "0.1.5",
+    "0.1.6",
     "https://github.com/timeance/astrbot_plugin_openai_native",
 )
 class OpenAINativePlugin(Star):
@@ -165,14 +166,19 @@ class OpenAINativePlugin(Star):
         if snapshot is None:
             # Custom Agent loops can call this before the standard request hook.
             # Resolve persona through AstrBot's own resolver, without creating a conversation.
-            manager = self.context.conversation_manager
-            cid = await manager.get_curr_conversation_id(actor.umo)
-            conversation = await manager.get_conversation(actor.umo, cid) if cid else None
-            _, persona, _, _ = await self.context.persona_manager.resolve_selected_persona(
-                umo=actor.umo,
-                conversation_persona_id=getattr(conversation, "persona_id", None),
-                platform_name=event.get_platform_name(),
-            )
+            resolver = self.context.persona_manager.resolve_selected_persona
+            persona_args = {"umo": actor.umo, "platform_name": event.get_platform_name()}
+            if "conversation_persona_id" in signature(resolver).parameters:
+                # AstrBot 4.29 resolves the conversation persona separately.
+                manager = self.context.conversation_manager
+                cid = await manager.get_curr_conversation_id(actor.umo)
+                conversation = await manager.get_conversation(actor.umo, cid) if cid else None
+                persona_args.update(
+                    conversation_persona_id=getattr(conversation, "persona_id", None),
+                    provider_settings=self.context.get_config(umo=actor.umo).get("provider_settings", {}),
+                )
+            persona_result = await resolver(**persona_args)
+            persona = persona_result[1]
             allowed = persona.get("tools") if persona else None
             snapshot = self.context.get_llm_tool_manager().get_full_tool_set()
             snapshot = copy(snapshot)
@@ -284,6 +290,7 @@ class OpenAINativePlugin(Star):
 
     @filter.on_llm_request(priority=0)
     async def on_llm_request(self, event: AstrMessageEvent, req):
+        self.service.diagnostics.agent_request(event)
         snapshot = copy(req.func_tool) if req.func_tool is not None else ToolSet()
         snapshot.tools = list(req.func_tool.tools) if req.func_tool is not None else []
         event.set_extra(TOOL_SNAPSHOT, snapshot)
@@ -316,6 +323,18 @@ class OpenAINativePlugin(Star):
                 available,
                 [t.name for t in snapshot.tools if not getattr(t, "active", True)],
             )
+
+    @filter.on_llm_response()
+    async def on_llm_response(self, event: AstrMessageEvent, response):
+        self.service.diagnostics.agent_response(event, response)
+
+    @filter.on_agent_done()
+    async def on_agent_done(self, event: AstrMessageEvent, run_context, response):
+        self.service.diagnostics.agent_done(event, run_context, response)
+
+    @filter.after_message_sent()
+    async def after_message_sent(self, event: AstrMessageEvent):
+        self.service.diagnostics.message_sent(event)
 
     @filter.llm_tool(name="openai_web_search")
     async def web_search(

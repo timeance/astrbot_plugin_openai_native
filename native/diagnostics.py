@@ -20,6 +20,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from .capabilities import _redact, _secrets
 
 CORRELATION = "openai_native.diagnostic_id"
+AGENT_STATE = "openai_native.agent_diagnostic"
 _PRIVATE = re.compile(
     r"^(?:prompt|queries|messages|content|body|request_body|response_body|headers|keys|key|"
     r"token|base_url|proxy|references|.*(?:secret|password|credential|authorization|cookie|api[_-]?key|access[_-]?token).*)$", re.I
@@ -246,10 +247,45 @@ class Diagnostics:
         row = {"time": time.time(), **record}
         if event is not None:
             row["correlation_id"] = self.correlation(event)
+            row.setdefault("trace_id", getattr(getattr(event, "trace", None), "trace_id", None))
         row = self._clean(row)
         self.records.append(deepcopy(row))
         self._write(row)
         return row
+
+    def agent_request(self, event):
+        if not self.enabled:
+            return
+        state = event.get_extra(AGENT_STATE)
+        if state is None or state["finished"]:
+            state = {"started": time.monotonic(), "requests": 0, "finished": False}
+            event.set_extra(AGENT_STATE, state)
+        state["requests"] += 1
+
+    def agent_response(self, event, response):
+        if self.enabled and event.get_extra(AGENT_STATE) is not None:
+            self.add(
+                event, kind="model_response", state="received",
+                response_length=len(response.completion_text or ""),
+                tool_count=len(response.tools_call_name or []),
+            )
+
+    def agent_done(self, event, run_context, response):
+        state = event.get_extra(AGENT_STATE)
+        if not self.enabled or state is None or state["finished"]:
+            return
+        state["finished"] = True
+        error = getattr(run_context, "run_error", None)
+        self.add(
+            event, kind="agent_done", state=getattr(run_context, "run_end_reason", None) or "unknown",
+            duration_ms=round((time.monotonic() - state["started"]) * 1000, 2),
+            request_count=state["requests"], has_response=response is not None,
+            has_error=error is not None,
+        )
+
+    def message_sent(self, event):
+        if self.enabled and event.get_extra(AGENT_STATE) is not None:
+            self.add(event, kind="message_delivery", state="stage_finished")
 
     def snapshot(self):
         return deepcopy(list(reversed(self.records)))

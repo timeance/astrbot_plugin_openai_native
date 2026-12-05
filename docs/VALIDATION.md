@@ -11,7 +11,7 @@ python -m ruff check .
 
 默认测试不使用真实 API Key、不执行付费请求。CI 在 Windows/Linux、Python 3.12/3.13 运行测试、Ruff 及元数据/配置一致性检查。
 
-`tests/test_bridge.py` 使用明确的 AstrBot 4.29.4 契约替身，只能证明桥接逻辑；不能称为真实 AstrBot 加载、完整 Agent 或 QQ 集成通过。`tests/test_schema.py` 检查原生配置字段与运行默认值一致。
+`tests/test_bridge.py` 默认使用契约替身，覆盖 4.29.4 与 4.30.3 的人设方法签名、工具权限和快照路径。`tests/test_schema.py` 检查原生配置字段与运行默认值一致。真实框架检查由独立子进程加载指定宿主源码。
 
 可选真实框架检查：在具备 AstrBot 依赖的独立环境，将固定 AstrBot 源码加入 `PYTHONPATH`，设置 `OPENAI_NATIVE_REAL_ASTRBOT=1`，运行：
 
@@ -21,7 +21,21 @@ python -m pytest tests/test_bridge.py tests/test_real_execution.py tests/test_pa
 
 `tests/test_real_execution.py` 使用真实 `FunctionToolExecutor` 和权限包装，通过模拟 HTTP 走通搜索、Images 生成、multipart 编辑、原生 GIF、结果落盘和投递；不访问真实账号。它另验证人格禁用和权限拒绝。`tests/test_page.py` 检查保存冲突、失败回滚、秘密替换和能力清除；宿主路由检查基于指定源码的实际注册和请求绑定实现，可通过 `OPENAI_NATIVE_ASTRBOT_SOURCE` 指定源码目录。浏览器使用模拟宿主数据检查页面草稿与主题，不能称为真实 AstrBot 面板登录流程通过。
 
-CI 对最低版本 4.29.4 和固定 master 提交执行框架注册、执行器及配置接口检查。模型是否会在真实聊天中选择工具、网关账号支持情况和 QQ/GIF 显示仍需下表验收。
+CI 对最低版本 4.29.4 和固定 4.30.3 提交执行框架注册、执行器及配置接口检查。运行时用 `PYTHONPATH` 指定对应源码，并为 `ASTRBOT_ROOT`、`OPENAI_NATIVE_ASTRBOT_RUNTIME` 和临时文件指定独立目录。模型是否会在真实聊天中选择工具、网关账号支持情况和 QQ/GIF 显示仍需下表验收。
+
+## 2026-12-05 回归记录
+
+Windows、Python 3.12.16 下的本轮结果如下。两版宿主固定提交见[兼容范围](COMPATIBILITY.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| 默认离线全量 `python -m pytest -q` | 662 通过，29 跳过 |
+| AstrBot 4.29.4 的 bridge、real_execution、page 三组测试 | 275 通过，1 跳过 |
+| AstrBot 4.30.3 的相同三组测试 | 275 通过，1 跳过 |
+| 页面结束原因与能力标签的 Node 回归 | 11 通过 |
+| Ruff、页面 JavaScript 语法、Git 差异格式检查 | 通过 |
+
+真实框架矩阵通过指定源码加载宿主，使用模拟 HTTP 上游，覆盖人格禁用、部分工具白名单、管理员权限和快照复用。4.30.3 原先失败的 `persona_permissions` 已通过。两版均跳过当前 Windows 环境不支持的符号链接用例，默认离线运行还跳过了需显式启用的宿主及源码接口检查。
 
 
 ## 发布前真实验收
