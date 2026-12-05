@@ -47,6 +47,7 @@ _SEARCH_BODY = {
     "temperature",
     "top_p",
     "max_output_tokens",
+    "max_tokens",
     "reasoning",
     "reasoning_effort",
     "service_tier",
@@ -138,7 +139,14 @@ def _body(value: Any, allowed: set[str]) -> dict[str, Any]:
             return [expand(val) for val in item]
         return _env(item)
 
-    return {key: expand(item) for key, item in _object(value, "extra_body").items() if key in allowed}
+    result = {key: expand(item) for key, item in _object(value, "extra_body").items() if key in allowed}
+    max_tokens = result.pop("max_tokens", None)
+    if max_tokens is not None:
+        result.setdefault("max_output_tokens", max_tokens)
+    effort = result.pop("reasoning_effort", None)
+    if effort is not None:
+        result.setdefault("reasoning", {"effort": effort})
+    return result
 
 
 def _paths(value: Any) -> dict[str, str]:

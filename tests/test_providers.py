@@ -262,6 +262,36 @@ async def test_endpoint_specific_extra_body():
     assert conn.extra_body == {"temperature": 0.3}
 
 
+@pytest.mark.parametrize("feature", ["search", "image"])
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_responses_uses_model_reasoning_and_output_token_parameters(feature, explicit):
+    source = {"reasoning_effort": "high", "max_tokens": 600}
+    values = {"protocol": "responses", "model": "native-model"}
+    if explicit:
+        values["extra_body"] = {"reasoning": {"effort": "low"}, "max_output_tokens": 300}
+    provider = loaded_provider(custom_extra_body=deepcopy(source))
+    connection = await ProviderResolver(
+        context_for(provider), settings(feature, **values), b"secret",
+    ).resolve(event(), feature)
+    assert connection.extra_body == {
+        "reasoning": {"effort": "low" if explicit else "high"},
+        "max_output_tokens": 300 if explicit else 600,
+    }
+    assert provider.provider_config["custom_extra_body"] == source
+
+
+async def test_feature_alias_parameters_override_inherited_canonical_values():
+    provider = loaded_provider(custom_extra_body={
+        "reasoning": {"effort": "high"}, "max_output_tokens": 900,
+    })
+    connection = await ProviderResolver(
+        context_for(provider), settings(protocol="responses", extra_body={
+            "reasoning_effort": "low", "max_tokens": 300,
+        }), b"secret",
+    ).resolve(event(), "search")
+    assert connection.extra_body == {"reasoning": {"effort": "low"}, "max_output_tokens": 300}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["https://other.invalid/route", "//other.invalid/route", "../route"])
 async def test_paths_cannot_reroute_credentials(path):

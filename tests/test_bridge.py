@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, create_autospec
 
 import pytest
 
@@ -112,6 +112,9 @@ def bridge(monkeypatch):
     filters = SimpleNamespace(
         llm_tool=decorate,
         on_llm_request=decorate,
+        on_llm_response=decorate,
+        on_agent_done=decorate,
+        after_message_sent=decorate,
         command=decorate,
         event_message_type=decorate,
         EventMessageType=SimpleNamespace(ALL="all"),
@@ -588,6 +591,9 @@ assert cache_hook.extras_configs["priority"] == 0
 assert any(isinstance(item, EventMessageTypeFilter) and item.event_message_type == EventMessageType.ALL
            for item in cache_hook.event_filters)
 assert handlers["on_llm_request"].event_type == EventType.OnLLMRequestEvent
+assert handlers["on_llm_response"].event_type == EventType.OnLLMResponseEvent
+assert handlers["on_agent_done"].event_type == EventType.OnAgentDoneEvent
+assert handlers["after_message_sent"].event_type == EventType.OnAfterMessageSentEvent
 for name in bridge.TOOL_NAMES:
     tool = llm_tools.get_func(name)
     assert tool is not None, name
@@ -625,22 +631,64 @@ assert llm_tools.get_func("openai_web_search").parameters["properties"]["queries
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-async def test_custom_tool_builder_respects_persona_before_request_hook(plugin):
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("allowed", [None, [], ["openai_image"]])
+async def test_custom_tool_builder_respects_persona_before_request_hook(plugin, legacy, allowed):
     event = Event()
     guarded = image_tool()
+
+    async def legacy_resolver(*, umo, conversation_persona_id, platform_name, provider_settings=None):
+        pass
+
+    async def current_resolver(*, umo, platform_name):
+        pass
+
+    persona = {"tools": allowed}
+    resolver = create_autospec(
+        legacy_resolver if legacy else current_resolver,
+        return_value=("p", persona, None, False) if legacy else ("p", persona, False),
+    )
     plugin.context = SimpleNamespace(
+        get_config=lambda *, umo: {"provider_settings": {"default_personality": "group-persona"}},
         conversation_manager=SimpleNamespace(
-            get_curr_conversation_id=AsyncMock(return_value=None),
-            get_conversation=AsyncMock(),
+            get_curr_conversation_id=AsyncMock(return_value="existing"),
+            get_conversation=AsyncMock(return_value=SimpleNamespace(persona_id="conversation-persona")),
         ),
-        persona_manager=SimpleNamespace(
-            resolve_selected_persona=AsyncMock(return_value=("p", {"tools": []}, None, False))
-        ),
+        persona_manager=SimpleNamespace(resolve_selected_persona=resolver),
         get_llm_tool_manager=lambda: SimpleNamespace(get_full_tool_set=lambda: ToolSet([guarded])),
     )
     plugin.service.available_tools.return_value = {"image": True, "formats": ["png"], "actions": ["generate"]}
-    assert (await plugin.build_tools(event)).tools == []
-    plugin.context.conversation_manager.get_conversation.assert_not_called()
+    tools = (await plugin.build_tools(event)).tools
+    assert [tool.name for tool in tools] == ([] if allowed == [] else ["openai_image"])
+    if tools:
+        assert tools[0]._wrapped is guarded._wrapped
+    expected = {"umo": event.unified_msg_origin, "platform_name": event.get_platform_name()}
+    if legacy:
+        expected.update(
+            conversation_persona_id="conversation-persona",
+            provider_settings={"default_personality": "group-persona"},
+        )
+        plugin.context.conversation_manager.get_conversation.assert_awaited_once_with(
+            event.unified_msg_origin, "existing"
+        )
+    else:
+        plugin.context.conversation_manager.get_curr_conversation_id.assert_not_called()
+        plugin.context.conversation_manager.get_conversation.assert_not_called()
+    resolver.assert_awaited_once_with(**expected)
+
+
+async def test_custom_tool_builder_uses_snapshot_without_resolving_persona(plugin, bridge):
+    event = Event()
+    guarded = image_tool()
+    snapshot = ToolSet([guarded, Tool("other", {})])
+    event.set_extra(bridge.TOOL_SNAPSHOT, snapshot)
+    # This path needs no persona or conversation manager.
+    plugin.context = SimpleNamespace()
+    plugin.service.available_tools.return_value = {"image": True, "formats": ["png"], "actions": ["generate"]}
+    result = await plugin.build_tools(event)
+    assert [tool.name for tool in result.tools] == ["openai_image"]
+    assert result.tools[0]._wrapped is guarded._wrapped
+    assert [tool.name for tool in snapshot.tools] == ["openai_image", "other"]
 
 
 async def test_capability_failure_hides_only_own_tools(plugin):
@@ -773,6 +821,48 @@ async def test_reference_cache_failure_is_visible_when_logging_enabled(plugin):
     assert record["kind"] == "reference_cache" and record["state"] == "failed"
     assert record["error"]["category"] == "validation"
     assert not getattr(event, "stopped", False)
+
+
+@pytest.mark.parametrize("reason", ["completed", "error", "cancelled", "max_steps", None, ""])
+async def test_agent_diagnostics_correlate_exit_and_delivery_without_chat(plugin, reason):
+    plugin.service.diagnostics.enabled = True
+    event = Event(text="PRIVATE_CHAT")
+    event.trace = SimpleNamespace(trace_id="trace-test")
+    req = SimpleNamespace(func_tool=None)
+    await plugin.on_llm_request(event, req)
+    await plugin.on_llm_request(event, req)
+    response = SimpleNamespace(completion_text="PRIVATE_REPLY", tools_call_name=[])
+    await plugin.on_llm_response(event, response)
+    context = SimpleNamespace(run_end_reason=reason, run_error="PRIVATE_ERROR" if reason == "error" else None)
+    final_response = response if reason == "completed" else None
+    await plugin.on_agent_done(event, context, final_response)
+    await plugin.on_agent_done(event, context, final_response)
+    rows = plugin.service.diagnostics.snapshot()
+    done = [row for row in rows if row["kind"] == "agent_done"]
+    assert len(done) == 1 and done[0]["state"] == (reason or "unknown")
+    assert done[0]["request_count"] == 2 and done[0]["duration_ms"] >= 0
+    assert done[0]["has_response"] == (reason == "completed")
+    assert done[0]["has_error"] == (reason == "error")
+    assert all(row["trace_id"] == "trace-test" for row in rows)
+    assert len({row["correlation_id"] for row in rows}) == 1
+    assert not any(row["kind"] == "message_delivery" for row in rows)
+    await plugin.after_message_sent(event)
+    assert plugin.service.diagnostics.snapshot()[0]["kind"] == "message_delivery"
+    assert plugin.service.diagnostics.snapshot()[0]["state"] == "stage_finished"
+    assert "PRIVATE_" not in json.dumps(plugin.service.diagnostics.snapshot())
+
+
+async def test_agent_diagnostics_are_opt_in_and_accept_older_context(plugin):
+    event = Event()
+    req = SimpleNamespace(func_tool=None)
+    await plugin.on_llm_request(event, req)
+    await plugin.on_agent_done(event, SimpleNamespace(), None)
+    await plugin.after_message_sent(event)
+    assert not plugin.service.diagnostics.snapshot()
+    plugin.service.diagnostics.enabled = True
+    await plugin.on_llm_request(event, req)
+    await plugin.on_agent_done(event, SimpleNamespace(), None)
+    assert plugin.service.diagnostics.snapshot()[0]["state"] == "unknown"
 
 
 @pytest.mark.parametrize("ambiguous", [False, True])

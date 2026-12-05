@@ -661,7 +661,10 @@
     running: ["执行中", ""], completed: ["已完成", "good"], partial: ["部分完成", "warn"],
     cancelled: ["已取消", ""], needs_reconciliation: ["待人工核对", "warn"],
     succeeded: ["成功", "good"], receiving: ["接收结果中", ""],
-    cancel_requested: ["取消中", "warn"], result_unavailable: ["结果不可用", "warn"]
+    cancel_requested: ["取消中", "warn"], result_unavailable: ["结果不可用", "warn"],
+    error: ["执行错误", "bad"], max_steps: ["达到步数上限", "warn"], received: ["已接收", ""],
+    sent: ["已发送", "good"], stage_finished: ["发送阶段结束", ""],
+    unavailable_after_restart: ["重启后待核对", "warn"]
   };
   function badge(text, kind = "") { return element("span", "badge" + (kind ? " " + kind : ""), text); }
   function statusBadge(value) {
@@ -843,10 +846,12 @@
       if (!record || typeof record !== "object") continue;
       const tr = element("tr");
       tr.append(element("td", "", formatTime(record.time)));
-      const stages = { request: "模型请求", search_intent: "明确搜索请求", hook: "工具筛选", execution: "工具执行", tool_execution: "工具执行", tool: "工具执行", result: "执行结果", readiness: "就绪检查", message: "消息与命令匹配", reference_cache: "参考图读取", runtime: "运行版本" };
+      const stages = { request: "模型请求", model_response: "模型响应", agent_done: "会话执行结束", message_delivery: "回复投递", image_delivery: "图片投递", search_intent: "明确搜索请求", hook: "工具筛选", execution: "工具执行", tool_execution: "工具执行", tool: "工具执行", result: "执行结果", readiness: "就绪检查", message: "消息与命令匹配", reference_cache: "参考图读取", runtime: "运行版本" };
       tr.append(element("td", "", safeText(record.tool || stages[record.kind] || record.kind || "调用记录", 100)));
       const outcome = element("td");
-      if (record.state || record.status) outcome.append(statusBadge(record.state || record.status));
+      if (record.kind === "image_delivery" && record.state === "unknown") outcome.append(badge("投递未确认", "warn"));
+      else if (record.kind === "agent_done" && (!record.state || record.state === "unknown")) outcome.append(badge("未知"));
+      else if (record.state || record.status) outcome.append(statusBadge(record.state || record.status));
       else if (record.error) outcome.append(badge("执行错误", "bad"));
       else if (record.hidden && Object.keys(record.hidden).length) outcome.append(badge("存在隐藏工具", "warn"));
       else outcome.append(badge("已记录"));
@@ -875,6 +880,14 @@
       appendDetail(dl, "执行工具", record.tool);
       appendDetail(dl, "任务 ID", record.task_id);
       appendDetail(dl, "操作 ID", record.operation_id);
+      appendDetail(dl, "处理耗时（毫秒）", record.duration_ms);
+      appendDetail(dl, "请求钩子次数", record.request_count);
+      if (record.kind === "agent_done") {
+        appendDetail(dl, "宿主报告错误", record.has_error ? "是" : "否");
+        appendDetail(dl, "含结束响应", record.has_response ? "是" : "否");
+      }
+      appendDetail(dl, "回复长度", record.response_length);
+      appendDetail(dl, "工具调用数", record.tool_count);
       const connection = record.connection;
       if (connection && typeof connection === "object") {
         for (const [key, title] of [["provider_id", "供应商"], ["model", "模型"], ["host_model", "宿主模型"], ["protocol", "协议"], ["service_type", "入口类型"]]) appendDetail(dl, title, connection[key]);
@@ -1227,6 +1240,8 @@
     let dark = state.context?.isDark;
     if (typeof dark !== "boolean") dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
     document.documentElement.dataset.theme = state.theme === "host" ? (dark ? "dark" : "light") : state.theme;
+    document.documentElement.dataset.themeMode = state.theme;
+    document.documentElement.style.colorScheme = document.documentElement.dataset.theme;
     $("theme").value = state.theme;
   }
   async function start() {

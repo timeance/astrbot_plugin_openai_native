@@ -39,8 +39,8 @@ jobs:
         framework:
           - label: '4.29.4'
             commit: '61335414433db721b3f7ecc93f90deafe0a59d78'
-          - label: 'master 6b10af7'
-            commit: '6b10af75e118714335aff3aab047bf7689fa1388'
+          - label: '4.30.3'
+            commit: '4942cf36c7f00f369486e58caff35780250d9b9f'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
