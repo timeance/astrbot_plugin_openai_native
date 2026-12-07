@@ -663,7 +663,7 @@
     succeeded: ["成功", "good"], receiving: ["接收结果中", ""],
     cancel_requested: ["取消中", "warn"], result_unavailable: ["结果不可用", "warn"],
     error: ["执行错误", "bad"], max_steps: ["达到步数上限", "warn"], received: ["已接收", ""],
-    sent: ["已发送", "good"], stage_finished: ["发送阶段结束", ""],
+    sent: ["已发送", "good"], uploaded: ["已上传", "good"], stage_finished: ["发送阶段结束", ""],
     unavailable_after_restart: ["重启后待核对", "warn"]
   };
   function badge(text, kind = "") { return element("span", "badge" + (kind ? " " + kind : ""), text); }
@@ -880,6 +880,12 @@
       appendDetail(dl, "执行工具", record.tool);
       appendDetail(dl, "任务 ID", record.task_id);
       appendDetail(dl, "操作 ID", record.operation_id);
+      if (record.kind === "image_delivery") {
+        appendDetail(dl, "平台", record.platform);
+        appendDetail(dl, "图片投递阶段", ({ upload: "上传图片", send: "发送消息" })[record.stage] || record.stage);
+        appendDetail(dl, "平台返回码", record.code);
+        appendDetail(dl, "图片 ID", record.artifact_id);
+      }
       appendDetail(dl, "处理耗时（毫秒）", record.duration_ms);
       appendDetail(dl, "请求钩子次数", record.request_count);
       if (record.kind === "agent_done") {

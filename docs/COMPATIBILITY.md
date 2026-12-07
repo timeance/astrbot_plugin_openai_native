@@ -1,6 +1,6 @@
 # 兼容范围与源码依据
 
-协议研究基线为 2026-11-09，AstrBot 接口于 2026-12-05 补充核对。以下区分源码依据与模拟上游的框架验证。插件不依赖参考生图插件，不复制其 AGPL 代码。
+协议研究基线为 2026-11-09，AstrBot 接口于 2026-12-08 补充核对。以下区分源码依据与模拟上游的框架验证。插件不依赖参考生图插件，不复制其 AGPL 代码。
 
 | 项目 | 核验基线 | 结论 |
 | --- | --- | --- |
@@ -48,6 +48,18 @@ OneBot 适配器通常按回复 ID 获取消息，并构造含 `chain=abm_reply.
 
 - https://github.com/AstrBotDevs/AstrBot/blob/61335414433db721b3f7ecc93f90deafe0a59d78/astrbot/core/platform/sources/aiocqhttp/aiocqhttp_platform_adapter.py
 - https://github.com/AstrBotDevs/AstrBot/blob/61335414433db721b3f7ecc93f90deafe0a59d78/astrbot/core/utils/quoted_message/extractor.py
+
+## 飞书图片收发
+
+两版固定宿主的 `lark` 适配器均通过 `LarkMessageEvent.bot` 提供已认证的飞书 SDK 客户端。插件复用该客户端上传原文件，再回复源消息，分别要求上传成功且包含 `image_key`、发送成功且包含 `message_id`。成功后沿用 `AstrMessageEvent.send` 的跟踪、统计与发送标记。
+
+宿主的标准图片发送实现会在部分上传失败时跳过图片，回复失败时也可能正常返回。插件因此单独核对飞书回执，异常时让已有任务机制记录 `delivery_status=unknown`。多图任务仅部分送达时也保留该状态与全部本地文件。
+
+附图与引用图继续通过宿主消息组件读取。近期参考图按平台实例、机器人、用户和会话隔离。两版宿主声明的最低 SDK 依赖均为 `lark-oapi>=1.4.15`，本地使用 1.4.15 验证，CI 安装符合宿主约束的 SDK 运行回归。飞书 SDK 随宿主适配器提供。
+
+- [4.29.4 飞书发送实现](https://github.com/AstrBotDevs/AstrBot/blob/61335414433db721b3f7ecc93f90deafe0a59d78/astrbot/core/platform/sources/lark/lark_event.py)
+- [4.30.3 飞书发送实现](https://github.com/AstrBotDevs/AstrBot/blob/4942cf36c7f00f369486e58caff35780250d9b9f/astrbot/core/platform/sources/lark/lark_event.py)
+- [4.30.3 飞书图片与引用消息解析](https://github.com/AstrBotDevs/AstrBot/blob/4942cf36c7f00f369486e58caff35780250d9b9f/astrbot/core/platform/sources/lark/lark_adapter.py)
 
 ## OpenAI 与网关
 

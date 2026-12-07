@@ -18,6 +18,7 @@ from .native.commands import parse_image_command, quoted_prompt_from_event
 from .native.config import Settings
 from .native.diagnostics import message_info, safe_error
 from .native.identity import actor_from_event, image_trigger_allowed
+from .native.lark import send_image as send_lark_image
 from .native.models import Artifact, ImageRequest, NativeError, SearchRequest
 from .native.page import PageAPI
 from .native.search_intent import direct_query, web_forbidden
@@ -98,7 +99,7 @@ def filter_tool_set(original: ToolSet, available: dict, settings: Settings) -> T
     PLUGIN_NAME,
     "OpenAI Native contributors",
     "OpenAI 原生搜索、生图、编辑和 GIF",
-    "0.1.6",
+    "0.1.7",
     "https://github.com/timeance/astrbot_plugin_openai_native",
 )
 class OpenAINativePlugin(Star):
@@ -128,8 +129,13 @@ class OpenAINativePlugin(Star):
 
     async def _deliver(self, event: AstrMessageEvent, artifacts: list[Artifact]):
         for artifact in artifacts:
-            # image_result references the saved original; never decode/re-encode GIF.
-            await event.send(event.image_result(artifact.path))
+            if event.get_platform_name() == "lark":
+                await send_lark_image(event, artifact, self.service.diagnostics)
+                # Preserve the host's trace, metrics and sent-event bookkeeping.
+                await AstrMessageEvent.send(event, event.image_result(artifact.path))
+            else:
+                # image_result references the saved original; never decode/re-encode GIF.
+                await event.send(event.image_result(artifact.path))
         warning = await self._image_quota_warning(event)
         if warning:
             try:

@@ -2,7 +2,7 @@
 
 ## 本地自动化检查
 
-在独立虚拟环境安装运行依赖及 `pytest pytest-asyncio ruff PyYAML`，执行：
+在独立虚拟环境安装运行依赖及 `pytest pytest-asyncio ruff PyYAML "lark-oapi>=1.4.15"`，执行以下检查。
 
 ```console
 python -m pytest -q
@@ -21,7 +21,25 @@ python -m pytest tests/test_bridge.py tests/test_real_execution.py tests/test_pa
 
 `tests/test_real_execution.py` 使用真实 `FunctionToolExecutor` 和权限包装，通过模拟 HTTP 走通搜索、Images 生成、multipart 编辑、原生 GIF、结果落盘和投递；不访问真实账号。它另验证人格禁用和权限拒绝。`tests/test_page.py` 检查保存冲突、失败回滚、秘密替换和能力清除；宿主路由检查基于指定源码的实际注册和请求绑定实现，可通过 `OPENAI_NATIVE_ASTRBOT_SOURCE` 指定源码目录。浏览器使用模拟宿主数据检查页面草稿与主题，不能称为真实 AstrBot 面板登录流程通过。
 
+飞书专项检查使用真实 `LarkMessageEvent`、适配器图片与引用解析、SDK 请求模型，模拟 SDK 网络回执。覆盖群聊与私聊、固定命令与工具调用、附图与引用图编辑、同用户近期参考图、跨用户与跨会话隔离、原始 GIF 上传及发送拒绝。`tests/test_lark.py` 另覆盖四种图片格式的原文件一致性、上传与发送两阶段的拒绝/缺失回执/超时/取消，以及多图部分投递失败。任务取消与额度结算继续由公共服务回归覆盖。
+
 CI 对最低版本 4.29.4 和固定 4.30.3 提交执行框架注册、执行器及配置接口检查。运行时用 `PYTHONPATH` 指定对应源码，并为 `ASTRBOT_ROOT`、`OPENAI_NATIVE_ASTRBOT_RUNTIME` 和临时文件指定独立目录。模型是否会在真实聊天中选择工具、网关账号支持情况和 QQ/GIF 显示仍需下表验收。
+
+## 2026-12-08 飞书适配回归
+
+Windows、PSF Python 3.12.10、`lark-oapi==1.4.15` 下运行以下检查。宿主固定提交见[兼容范围](COMPATIBILITY.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| 离线全量，指定 4.30.3 源码启用接口检查 | 703 通过，19 跳过 |
+| AstrBot 4.29.4 的 bridge、real_execution、page 三组测试 | 283 通过，1 跳过 |
+| AstrBot 4.30.3 的 bridge、real_execution、page 三组测试 | 283 通过，1 跳过 |
+| 图片投递诊断的 Node 定向渲染检查 | 3 通过 |
+| Ruff、页面 JavaScript 语法检查 | 通过 |
+
+离线全量包含 23 项飞书专项测试，真实宿主执行组包含 8 个飞书场景。离线检查跳过需显式启用的宿主进程入口及 Windows 符号链接用例，宿主执行组仅跳过符号链接用例。飞书网络回执与生成上游均由模拟接口提供，实际应用权限和客户端显示仍需部署验收。
+
+在真实 4.30.3 飞书事件上替换为旧投递回调，模拟发送拒绝后可复现 `generated=1`、`delivery_status=sent` 的误报。相同拒绝场景通过新回调后记录为 `unknown`，生成结果文件和额度结算保持可查。
 
 ## 2026-12-05 回归记录
 
@@ -50,6 +68,7 @@ Windows、Python 3.12.16 下的本轮结果如下。两版宿主固定提交见[
 | 完整部署链路 | Sub2API → NewAPI → AstrBot 的参数、结果、错误透传 |
 | 默认 Agent / Angel Heart | 自主调用、人格禁用、真实参考图、背景任务完成 |
 | QQ / NapCat | 原始 GIF 动画、文件大小限制、延迟发送、失败后不重复生成 |
+| 飞书 | 应用实际权限、群聊与私聊收发、引用图访问权限、原始 GIF 的客户端显示，以及平台大小和频率限制 |
 
 ## 必测行为
 

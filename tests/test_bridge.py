@@ -76,6 +76,9 @@ class Event:
     def image_result(self, path):
         return ("original-file", path)
 
+    async def send(self, message):
+        self._has_send_oper = True
+
 
 @dataclass
 class Tool:
