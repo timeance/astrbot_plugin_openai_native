@@ -45,6 +45,7 @@ def test_metadata_has_supported_version_and_authorized_repository():
     assert metadata["version"].removeprefix("v") == project["project"]["version"]
     assert metadata["astrbot_version"] == ">=4.29.4"
     assert metadata["repo"] == "https://github.com/timeance/astrbot_plugin_openai_native"
+    assert metadata["support_platforms"] == ["aiocqhttp", "lark"]
 
 
 def test_native_page_shows_only_essential_feature_fields():

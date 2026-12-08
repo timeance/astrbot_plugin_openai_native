@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -48,6 +49,58 @@ async def make_service(path, **overrides):
         )
     )
     return service
+
+
+@pytest.mark.parametrize("code,kind,blocked", [
+    (None, None, False),
+    (None, "new_api_error", False),
+    ("no_available_channel", "upstream_authentication", False),
+    ("invalid_api_key", "invalid_request_error", True),
+    (None, "authentication_error", True),
+])
+async def test_http_authentication_cache_allows_recovery_only_without_explicit_rejection(
+    tmp_path, event_factory, png_data, code, kind, blocked,
+):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            message = "Invalid token (request id: req-auth-123)" if kind == "new_api_error" else "Mock authentication failure"
+            return httpx.Response(401, headers={"x-request-id": "req-auth-123"}, json={
+                "error": {"code": code, "type": kind, "message": message},
+            })
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png_data).decode()}]})
+
+    service = await make_service(tmp_path)
+    service.transport._injected_transport = httpx.MockTransport(handler)
+    event = event_factory()
+    try:
+        first = await service.submit_image(event, ImageRequest("circle", action="generate"))
+        await service.queue.join()
+        failed = await service.get_task(event, first.task_id)
+        assert failed["status"] == "failed" and len(calls) == 1
+        connection = await service._connection(event, "image")
+        observation = await service.capabilities.get(connection, "generate:png")
+        assert observation["status"] == ("auth_blocked" if blocked else "temporary_failure")
+        next_event = event_factory(message="m2")
+        if blocked:
+            quota = await service.quota(next_event)
+            with pytest.raises(NativeError) as caught:
+                await service.submit_image(next_event, ImageRequest("circle", action="generate"))
+            assert caught.value.category == "auth_blocked" and caught.value.status_code == 401
+            assert "Mock authentication failure" in caught.value.message
+            assert caught.value.request_id == "req-auth-123"
+            assert len(calls) == 1
+            assert await service.quota(next_event) == quota
+            await service.capabilities.reset(connection, "generate:png")
+        recovered = await service.submit_image(next_event, ImageRequest("circle", action="generate"))
+        await service.queue.join()
+        result = await service.get_task(next_event, recovered.task_id)
+        assert result["status"] == "succeeded" and result["generated"] == 1 and len(calls) == 2
+        assert (await service.capabilities.get(connection, "generate:png"))["status"] == "available"
+    finally:
+        await service.close()
 
 
 @pytest.mark.asyncio

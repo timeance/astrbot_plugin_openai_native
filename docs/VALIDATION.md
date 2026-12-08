@@ -25,6 +25,21 @@ python -m pytest tests/test_bridge.py tests/test_real_execution.py tests/test_pa
 
 CI 对最低版本 4.29.4 和固定 4.30.3 提交执行框架注册、执行器及配置接口检查。运行时用 `PYTHONPATH` 指定对应源码，并为 `ASTRBOT_ROOT`、`OPENAI_NATIVE_ASTRBOT_RUNTIME` 和临时文件指定独立目录。模型是否会在真实聊天中选择工具、网关账号支持情况和 QQ/GIF 显示仍需下表验收。
 
+## 2026-12-08 认证能力记录与平台声明修复
+
+Windows、PSF Python 3.12.10、`lark-oapi==1.4.15` 下完成以下检查。
+
+| 检查 | 结果 |
+| --- | --- |
+| 离线全量，指定 4.30.3 源码启用接口检查 | 712 通过，19 跳过 |
+| AstrBot 4.29.4 的 bridge、real_execution、page 三组测试 | 283 通过，1 跳过 |
+| AstrBot 4.30.3 的相同三组测试 | 283 通过，1 跳过 |
+| Ruff、依赖锁文件一致性与 Git 差异格式检查 | 通过 |
+
+定向回归覆盖普通 HTTP 401 与 `new_api_error / Invalid token`、旧版永久记录读取、明确认证错误继续拦截、拦截时的脱敏错误详情，以及手动重置后的请求恢复。每次生成仅发出一次上游请求，重置后由新的主动请求重新验证。元数据检查同时验证 OneBot 与飞书平台声明。
+
+跳过范围与下方飞书适配回归相同。认证响应使用模拟接口，部署账号返回的 `Invalid token` 仍需结合实际连接凭证排查。
+
 ## 2026-12-08 飞书适配回归
 
 Windows、PSF Python 3.12.10、`lark-oapi==1.4.15` 下运行以下检查。宿主固定提交见[兼容范围](COMPATIBILITY.md)。

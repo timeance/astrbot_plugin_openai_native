@@ -62,6 +62,52 @@ async def test_only_explicit_negative_statuses_block(tmp_path, status):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_generic_authentication_is_temporary_including_legacy_records(tmp_path, monkeypatch, legacy):
+    now = [1000.0]
+    monkeypatch.setattr(capabilities.time, "time", lambda: now[0])
+    path = tmp_path / "caps.json"
+    registry = CapabilityRegistry(path)
+    await registry.record(
+        connection(), "generate:png", "auth_blocked", "authentication",
+        NativeError("authentication", "Invalid token", status_code=401, upstream_type="new_api_error"),
+    )
+    if legacy:
+        document = json.loads(path.read_text())
+        row = next(iter(document["records"].values()))
+        row.update(status="auth_blocked", expires_at=None)
+        path.write_text(json.dumps(document), encoding="utf-8")
+    registry = CapabilityRegistry(path)
+    row = await registry.get(connection(), "generate:png")
+    assert row["status"] == "temporary_failure" and row["expires_at"] == 1060.0
+    await registry.ensure(connection(), "generate:png")
+    now[0] = 1061.0
+    assert (await registry.get(connection(), "generate:png"))["status"] == "unverified"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["upstream_code", "upstream_type"])
+async def test_explicit_authentication_stays_blocked_and_keeps_error_details(tmp_path, field):
+    path = tmp_path / "caps.json"
+    registry = CapabilityRegistry(path)
+    error = NativeError(
+        "authentication", "Invalid credential-secret at https://gateway.invalid/private", status_code=401,
+        request_id="req-auth-123", **{field: "invalid_api_key"},
+    )
+    await registry.record(connection(), "generate:png", "auth_blocked", "authentication", error)
+    restarted = CapabilityRegistry(path)
+    assert (await restarted.get(connection(), "generate:png"))["expires_at"] is None
+    with pytest.raises(NativeError) as caught:
+        await restarted.ensure(connection(), "generate:png")
+    assert caught.value.category == "auth_blocked" and caught.value.status_code == 401
+    assert getattr(caught.value, field) == "invalid_api_key"
+    assert caught.value.request_id == "req-auth-123"
+    assert "Invalid" in caught.value.message
+    assert "credential-secret" not in str(caught.value.to_dict())
+    assert "gateway.invalid" not in str(caught.value.to_dict())
+
+
+@pytest.mark.asyncio
 async def test_temporary_failures_expire_without_reclassifying_http_errors(tmp_path, monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(capabilities.time, "time", lambda: now[0])
