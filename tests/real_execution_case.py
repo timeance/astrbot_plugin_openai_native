@@ -34,7 +34,7 @@ except ModuleNotFoundError as exc:
         raise
     # The pinned development branch moved the real executor into this package.
     from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-from astrbot.core.message.components import Image
+from astrbot.core.message.components import At, Image
 from astrbot.core.persona_mgr import DEFAULT_PERSONALITY, PersonaManager
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
@@ -473,8 +473,141 @@ async def check_chat_search(plugin, upstream):
         assert len(upstream.requests) == int(admin)
 
 
+async def check_lark(plugin, upstream, case):
+    from astrbot.core.platform.sources.lark.lark_adapter import LarkPlatformAdapter
+    from astrbot.core.platform.sources.lark.lark_event import LarkMessageEvent
+
+    uploads, image_replies = [], []
+
+    async def upload(request):
+        assert request.request_body.image_type == "message"
+        uploads.append(request.request_body.image.read())
+        return SimpleNamespace(success=lambda: True, code=0, data=SimpleNamespace(image_key="img_result"))
+
+    async def reply(request):
+        assert request.message_id == message.message_id
+        if request.request_body.msg_type == "image":
+            image_replies.append(request)
+            assert json.loads(request.request_body.content) == {"image_key": "img_result"}
+            if case == "lark_rejected":
+                return SimpleNamespace(success=lambda: False, code=230002, data=None, msg="PRIVATE_ERROR")
+        return SimpleNamespace(success=lambda: True, code=0, data=SimpleNamespace(message_id="om_result"))
+
+    client = SimpleNamespace(im=SimpleNamespace(v1=SimpleNamespace(
+        image=SimpleNamespace(acreate=AsyncMock(side_effect=upload)),
+        message=SimpleNamespace(areply=AsyncMock(side_effect=reply), aget=AsyncMock()),
+        message_resource=SimpleNamespace(aget=AsyncMock(return_value=SimpleNamespace(
+            success=lambda: True, file=BytesIO(upstream.png),
+        ))),
+    )))
+    message = FakeEvent(case).message_obj
+    message.self_id = "ou_bot"
+    message.message_id = "om_" + case
+    message.sender = MessageMember("ou_user", "Feishu user")
+    message.group_id = "" if case == "lark_private" else "oc_group"
+    message.type = MessageType.FRIEND_MESSAGE if case == "lark_private" else MessageType.GROUP_MESSAGE
+    message.session_id = message.group_id or "ou_user"
+    message.message = [At(qq="ou_bot")]
+    message.message_str = "请搜索 AstrBot executor" if case == "lark_search" else "画一个蓝色圆形"
+    if case == "lark_generate":
+        message.message_str = "/生图 蓝色圆形"
+    elif case == "lark_gif":
+        message.message_str = "/生动图 蓝色圆形 --帧数 2 --帧时长 30"
+    event = LarkMessageEvent(message.message_str, message, PlatformMetadata("lark", "Feishu", "feishu-test"),
+                             message.session_id, client)
+    event.role = "member"
+    plugin.service.diagnostics.enabled = True
+    assert bridge.image_trigger_allowed(event, True)
+
+    adapter = LarkPlatformAdapter.__new__(LarkPlatformAdapter)
+    adapter.lark_api = client
+    if case in {"lark_edit", "lark_history_edit"}:
+        message.message.extend(await adapter._parse_message_components(
+            message_id=message.message_id, message_type="image", content={"image_key": "img_reference"}, at_map={},
+        ))
+        await plugin.remember_images(event)
+        if case == "lark_history_edit":
+            message.message = [At(qq="ou_bot")]
+            message.message_id = "om_history_followup"
+    elif case == "lark_quoted_edit":
+        parent = SimpleNamespace(
+            message_id="om_parent", sender=SimpleNamespace(id="ou_other"), create_time="1700000000000",
+            body=SimpleNamespace(content=json.dumps({"image_key": "img_reference"})), msg_type="image", mentions=[],
+        )
+        client.im.v1.message.aget.return_value = SimpleNamespace(success=lambda: True, data=SimpleNamespace(items=[parent]))
+        quoted, _ = await adapter._build_reply_from_parent_id("om_parent")
+        message.message.append(quoted)
+        assert quoted.id == "om_parent" and len(quoted.chain) == 1
+
+    # Host sends still run for quota notices, using the same offline client.
+    # Metrics are outside this execution contract and must not start HTTP work.
+    with patch("astrbot.core.utils.metrics.Metric.upload", new=AsyncMock()):
+        if case == "lark_search":
+            event.sent = []
+            await check_search(plugin, event, upstream)
+            assert not uploads and not image_replies
+            return
+        if case in {"lark_generate", "lark_gif"}:
+            command = plugin.gif_command if case == "lark_gif" else plugin.image_command
+            replies = [item async for item in command(event)]
+            assert replies and "任务" in replies[0].get_plain_text()
+            task_id = (await plugin.service.list_image_tasks(event))[0]["task_id"]
+        else:
+            arguments = {"prompt": "蓝色圆形", "output_format": "png",
+                         "action": "edit" if "edit" in case else "generate"}
+            submitted = json.loads(await execute_text(plugin, event, "openai_image", **arguments))
+            assert "error" not in submitted, submitted
+            task_id = submitted["task_id"]
+        await asyncio.wait_for(plugin.service.queue.join(), 10)
+    task = await plugin.service.get_task(event, task_id)
+    assert task["status"] == "succeeded" and task["generated"] == 1 and task["held"] == 0, task
+    assert task["delivery_status"] == ("unknown" if case == "lark_rejected" else "sent"), task
+    expected = upstream.gif if case == "lark_gif" else upstream.png
+    assert uploads == [expected] and len(image_replies) == 1
+    artifact = (await plugin.service.get_results(event, task_id))[0]
+    assert Path(artifact.path).read_bytes() == expected
+    assert all(row["used"] == 1 and row["held"] == 0 for row in (await plugin.service.quota(event))["image"])
+    assert task_id in await plugin._task_command(event, task_id)
+    for sender, group in (("ou_other", "oc_group"), ("ou_user", "oc_other_group")):
+        other_message = copy(message)
+        other_message.sender = MessageMember(sender, "Other scope")
+        other_message.group_id = other_message.session_id = group
+        other_message.message = [At(qq="ou_bot")]
+        other = LarkMessageEvent(other_message.message_str, other_message, event.platform_meta, group, client)
+        other.role = "member"
+        try:
+            await plugin.service.get_task(other, task_id)
+        except bridge.NativeError as exc:
+            assert exc.category == "not_found"
+        else:
+            raise AssertionError("A Feishu task leaked across users or conversations")
+        if case == "lark_history_edit":
+            try:
+                await plugin.service.assets.prepare(other, actor_from_event(other), bridge.ImageRequest("改图", action="edit"))
+            except bridge.NativeError as exc:
+                assert exc.category == "invalid_reference"
+            else:
+                raise AssertionError("A Feishu reference leaked across users or conversations")
+    if "edit" in case:
+        request = upstream.requests[0]
+        parts = BytesParser(policy=default).parsebytes(
+            ("Content-Type: " + request.headers["content-type"] + "\r\n\r\n").encode() + request.content
+        )
+        references = [part.get_payload(decode=True) for part in parts.iter_parts()
+                      if part.get_param("name", header="content-disposition") == "image[]"]
+        assert references == [upstream.png]
+        client.im.v1.message_resource.aget.assert_awaited_once()
+        assert client.im.v1.message_resource.aget.await_args.args[0].file_key == "img_reference"
+    assert "PRIVATE_ERROR" not in json.dumps(plugin.service.diagnostics.snapshot())
+
+
 async def run(case, data_dir):
-    upstream = Upstream(case)
+    upstream_case = {
+        "lark_generate": "generate", "lark_private": "generate", "lark_rejected": "generate",
+        "lark_edit": "edit", "lark_quoted_edit": "edit", "lark_history_edit": "edit",
+        "lark_gif": "gif", "lark_search": "search",
+    }.get(case, case)
+    upstream = Upstream(upstream_case)
     settings = bridge.Settings(
         {
             "limits": {"min_interval_seconds": 0},
@@ -540,7 +673,9 @@ async def run(case, data_dir):
                 else connection
             )
         )
-        if case == "command_gif":
+        if case.startswith("lark_"):
+            await check_lark(plugin, upstream, case)
+        elif case == "command_gif":
             await check_gif_command(plugin, upstream, data_dir)
         elif case == "persona_permissions":
             await check_persona_permissions(plugin, upstream)

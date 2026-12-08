@@ -1,10 +1,10 @@
 [project]
 name = "astrbot-plugin-openai-native"
-version = "0.1.6"
+version = "0.1.7"
 requires-python = ">=3.12"
 dependencies = ["httpx>=0.28,<1", "aiosqlite>=0.20,<1", "Pillow>=10.4", "tzdata>=2024.1"]
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.9", "PyYAML>=6"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.9", "PyYAML>=6", "lark-oapi>=1.4.15"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

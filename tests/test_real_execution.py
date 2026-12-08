@@ -13,7 +13,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
-    "search", "chat_search", "generate", "generate_nulls", "generate_legacy", "edit", "gif", "persona_permissions", "command_gif"
+    "search", "chat_search", "generate", "generate_nulls", "generate_legacy", "edit", "gif", "persona_permissions", "command_gif",
+    "lark_generate", "lark_private", "lark_edit", "lark_quoted_edit", "lark_history_edit",
+    "lark_gif", "lark_rejected", "lark_search",
 )
 
 
