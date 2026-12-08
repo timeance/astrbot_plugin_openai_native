@@ -93,6 +93,21 @@ class ToolSet:
         self.tools = list(tools or [])
 
 
+def test_qq_official_self_id_changes_keep_task_and_quota_identity():
+    event = Event()
+    event.get_platform_name = lambda: "qq_official"
+    event.get_self_id = lambda: "qq_official"
+    first = actor_from_event(event)
+    event.get_self_id = lambda: "actual-mentioned-bot-id"
+    second = actor_from_event(event)
+    assert first == second
+    component = type("At", (), {"qq": "actual-mentioned-bot-id"})()
+    event.get_messages = lambda: [component]
+    assert image_trigger_allowed(event, True)
+    component.qq = "other-bot"
+    assert not image_trigger_allowed(event, True)
+
+
 @pytest.fixture
 def bridge(monkeypatch):
     """Import just the bridge against explicit framework and service contracts."""

@@ -601,11 +601,74 @@ async def check_lark(plugin, upstream, case):
     assert "PRIVATE_ERROR" not in json.dumps(plugin.service.diagnostics.snapshot())
 
 
+async def check_qq_official(plugin, upstream, case, data_dir):
+    import botpy.message
+    from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import QQOfficialMessageEvent
+
+    private = case == "qq_private"
+    api = SimpleNamespace(
+        _http=SimpleNamespace(request=AsyncMock(return_value={"id": "qq_sent", "file_uuid": "upload", "file_info": "media", "ttl": 60})),
+        post_group_message=AsyncMock(return_value={"id": "qq_sent"}),
+        post_c2c_message=AsyncMock(return_value={"id": "qq_sent"}),
+    )
+    message = FakeEvent(case).message_obj
+    user, group = "B" * 32, "A" * 32
+    message.self_id = "unknown_selfid" if private else "qq_official"
+    message.group_id = "" if private else group
+    message.session_id = message.group_id or user
+    message.type = MessageType.FRIEND_MESSAGE if private else MessageType.GROUP_MESSAGE
+    message.sender = MessageMember(user, "QQ official user")
+    message.message = [At(qq=message.self_id)]
+    message.message_str = "请搜索 AstrBot executor" if case == "qq_search" else "生成蓝色圆形"
+    source_data = {"id": message.message_id, "content": message.message_str, "group_openid": group,
+                   "author": {"user_openid": user, "member_openid": user}}
+    source_type = botpy.message.C2CMessage if private else botpy.message.GroupMessage
+    message.raw_message = source_type(api, "synthetic", source_data)
+    event = QQOfficialMessageEvent(message.message_str, message,
+        PlatformMetadata("qq_official", "QQ Official", "qq-test"), message.session_id, SimpleNamespace(api=api))
+    event.role = "member"
+    assert bridge.image_trigger_allowed(event, True)
+    if case == "qq_edit":
+        reference = data_dir / "qq-reference.png"
+        reference.write_bytes(upstream.png)
+        message.message.append(Image.fromFileSystem(str(reference)))
+        await plugin.remember_images(event)
+    if case == "qq_rejected":
+        api.post_group_message.side_effect = RuntimeError("synthetic delivery failure")
+    with patch("astrbot.core.utils.metrics.Metric.upload", new=AsyncMock()):
+        if case == "qq_search":
+            event.sent = []
+            await check_search(plugin, event, upstream)
+            api._http.request.assert_not_awaited()
+            return
+        submitted = json.loads(await execute_text(plugin, event, "openai_image", prompt="蓝色圆形",
+            action="edit" if case == "qq_edit" else "generate", output_format="gif" if case == "qq_gif" else "png"))
+        assert "error" not in submitted, submitted
+        await asyncio.wait_for(plugin.service.queue.join(), 10)
+    task = await plugin.service.get_task(event, submitted["task_id"])
+    assert task["status"] == "succeeded" and task["generated"] == 1 and task["held"] == 0, task
+    assert task["delivery_status"] == ("unknown" if case == "qq_rejected" else "sent"), task
+    http_payloads = [call.kwargs.get("json", {}) for call in api._http.request.await_args_list]
+    uploads = [payload for payload in http_payloads if "file_data" in payload]
+    assert len(uploads) == 1
+    upload = uploads[0]
+    expected = upstream.gif if case == "qq_gif" else upstream.png
+    assert base64.b64decode(upload["file_data"]) == expected
+    assert upload["openid" if private else "group_openid"] == (user if private else group)
+    deliveries = http_payloads if private else [call.kwargs for call in api.post_group_message.await_args_list]
+    delivered = [payload for payload in deliveries if payload.get("media")]
+    assert len(delivered) == 1 and delivered[0]["msg_id"] == message.message_id
+    artifact = (await plugin.service.get_results(event, submitted["task_id"]))[0]
+    assert Path(artifact.path).read_bytes() == expected
+
+
 async def run(case, data_dir):
     upstream_case = {
         "lark_generate": "generate", "lark_private": "generate", "lark_rejected": "generate",
         "lark_edit": "edit", "lark_quoted_edit": "edit", "lark_history_edit": "edit",
         "lark_gif": "gif", "lark_search": "search",
+        "qq_generate": "generate", "qq_private": "generate", "qq_rejected": "generate",
+        "qq_edit": "edit", "qq_gif": "gif", "qq_search": "search",
     }.get(case, case)
     upstream = Upstream(upstream_case)
     settings = bridge.Settings(
@@ -675,6 +738,8 @@ async def run(case, data_dir):
         )
         if case.startswith("lark_"):
             await check_lark(plugin, upstream, case)
+        elif case.startswith("qq_"):
+            await check_qq_official(plugin, upstream, case, data_dir)
         elif case == "command_gif":
             await check_gif_command(plugin, upstream, data_dir)
         elif case == "persona_permissions":
