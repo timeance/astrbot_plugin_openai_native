@@ -22,6 +22,9 @@ _BLOCKING = {"unsupported", "auth_blocked"}
 _CAPABILITY = re.compile(r"(?:search|(?:generate|edit):(?:png|jpeg|webp|gif))\Z")
 _SAFE_CODE = re.compile(r"[A-Za-z0-9_.:-]{1,100}\Z")
 _TEMPORARY_TTL = 60.0
+_AUTHENTICATION_ERRORS = (
+    "invalid_api_key", "authentication", "authentication_error", "auth_failed", "account_permission",
+)
 _MAX_REGISTRY_BYTES = 8 * 1024 * 1024
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s<>\"']+", re.IGNORECASE)
 
@@ -108,6 +111,7 @@ class CapabilityRegistry:
                 or not self._valid_record(row)
             ):
                 raise NativeError("storage", "Invalid capability record")
+            records[key] = self._authentication_observation(row)
         self._records = records
         self._initialized = True
 
@@ -131,6 +135,19 @@ class CapabilityRegistry:
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 return False
         return True
+
+    @staticmethod
+    def _authentication_observation(row: dict) -> dict:
+        if row["status"] != "auth_blocked" or row["reason"] != "authentication":
+            return row
+        details = row.get("error")
+        if isinstance(details, dict) and any(
+            details.get(field) in _AUTHENTICATION_ERRORS for field in ("upstream_code", "upstream_type")
+        ):
+            return row
+        # HTTP 401 alone cannot distinguish a gateway failure from an invalid key.
+        # Apply the same rule to old records so an upgrade removes that permanent block.
+        return {**row, "status": "temporary_failure", "expires_at": row["updated_at"] + _TEMPORARY_TTL}
 
     async def get(self, conn: Connection, capability: str) -> dict:
         key = self._identity(conn, capability)
@@ -212,6 +229,7 @@ class CapabilityRegistry:
                 value = details.get(field)
                 if isinstance(value, str):
                     row["error"][field] = _redact(value, secrets, limit)
+        row = self._authentication_observation(row)
         async with self._lock:
             await self._load_locked()
             records = {
@@ -286,4 +304,19 @@ class CapabilityRegistry:
     async def ensure(self, conn: Connection, capability: str) -> None:
         row = await self.get(conn, capability)
         if row["status"] in _BLOCKING:
-            raise NativeError(row["status"], f"Capability {capability} is {row['status']}: {row['reason']}")
+            error = row.get("error")
+            error = error if isinstance(error, dict) else {}
+            secrets = _secrets(conn)
+            details = {
+                field: _redact(error[field], secrets, 1000 if field == "message" else 200)
+                for field in ("message", "upstream_type", "upstream_code", "request_id")
+                if isinstance(error.get(field), str)
+            }
+            message = f"Capability {capability} is {row['status']}: {row['reason']}"
+            original = details.pop("message", "")
+            if original:
+                message += "\n" + original
+            status = error.get("status_code")
+            raise NativeError(
+                row["status"], message, status_code=status if type(status) is int else None, **details,
+            )

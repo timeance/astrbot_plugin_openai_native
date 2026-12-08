@@ -99,7 +99,7 @@ def filter_tool_set(original: ToolSet, available: dict, settings: Settings) -> T
     PLUGIN_NAME,
     "OpenAI Native contributors",
     "OpenAI 原生搜索、生图、编辑和 GIF",
-    "0.1.7",
+    "0.1.8",
     "https://github.com/timeance/astrbot_plugin_openai_native",
 )
 class OpenAINativePlugin(Star):
@@ -579,7 +579,10 @@ class OpenAINativePlugin(Star):
             "quota_exceeded": "今日额度不足，请稍后再试或联系管理员。",
             "queue_full": "等待队列已满，请稍后再试。",
             "rate_limited": "调用过于频繁或已有任务，请先查询 /生图任务。",
-            "auth_blocked": "请让管理员核查账号权限，修正后清除旧能力记录。",
+            "auth_blocked": (
+                "此前的认证或权限错误已被缓存。请让管理员检查生图或搜索 API 的 Key、地址和账号权限，"
+                "修正后在插件控制台「概览」点击「重置能力记录」再试。"
+            ),
             "unsupported": "请让管理员检查协议、模型及账号支持情况。",
             "not_found": "请使用本人在当前会话创建的任务 ID。",
             "policy_rejected": "本次提示词或参考图被上游内容审核拒绝，请调整内容后再提交。此错误不表示 Key 或模型不可用。",
