@@ -26,6 +26,10 @@ def actor_from_event(event: object) -> Actor:
     try:
         platform = _identifier(event.get_platform_id(), "platform_id")
         bot = _identifier(event.get_self_id(), "self_id")
+        if getattr(event, "get_platform_name", lambda: "")() == "qq_official":
+            # The official adapter reports placeholder/different self IDs across
+            # group mentions and C2C. The platform instance already isolates bots.
+            bot = "qq_official"
         sender = _identifier(event.get_sender_id(), "sender_id")
         group = _identifier(event.get_group_id(), "group_id", required=False)
         umo = _identifier(event.unified_msg_origin, "unified_msg_origin")
@@ -45,6 +49,7 @@ def image_trigger_allowed(event: object, require_at_in_group: bool) -> bool:
     if not actor.group_id:
         return True
     return any(
-        type(component).__name__ == "At" and str(getattr(component, "qq", "")) == actor.bot_id
+        type(component).__name__ == "At"
+        and str(getattr(component, "qq", "")) == str(event.get_self_id())
         for component in event.get_messages()
     )

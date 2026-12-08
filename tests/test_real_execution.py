@@ -16,6 +16,7 @@ CASES = (
     "search", "chat_search", "generate", "generate_nulls", "generate_legacy", "edit", "gif", "persona_permissions", "command_gif",
     "lark_generate", "lark_private", "lark_edit", "lark_quoted_edit", "lark_history_edit",
     "lark_gif", "lark_rejected", "lark_search",
+    "qq_generate", "qq_private", "qq_edit", "qq_gif", "qq_rejected", "qq_search",
 )
 
 

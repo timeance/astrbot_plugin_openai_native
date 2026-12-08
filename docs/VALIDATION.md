@@ -1,8 +1,14 @@
 # 验收与开发
 
+## 0.1.9 平台兼容回归（2026-12-08）
+
+- PSF Python 3.12.10 下完整离线测试 695 项通过、43 项按运行条件跳过，Ruff 检查和离线锁文件校验通过。
+- 固定 AstrBot 4.29.4 与 4.30.3 的桥接、真实执行器和页面接口检查均为 290 项通过、1 项跳过。宿主源码分别固定在 `61335414433db721b3f7ecc93f90deafe0a59d78` 与 `4942cf36c7f00f369486e58caff35780250d9b9f`。
+- 新增六项 QQ 官方真实消息与执行器用例，覆盖群聊、私聊、生图、附图编辑、原始 GIF、搜索及发送异常。上游和平台网络使用模拟回执。
+
 ## 本地自动化检查
 
-在独立虚拟环境安装运行依赖及 `pytest pytest-asyncio ruff PyYAML "lark-oapi>=1.4.15"`，执行以下检查。
+在独立虚拟环境安装运行依赖及 `pytest pytest-asyncio ruff PyYAML "lark-oapi>=1.4.15" "qq-botpy==1.2.1"`，执行以下检查。
 
 ```console
 python -m pytest -q
@@ -20,6 +26,8 @@ python -m pytest tests/test_bridge.py tests/test_real_execution.py tests/test_pa
 ```
 
 `tests/test_real_execution.py` 使用真实 `FunctionToolExecutor` 和权限包装，通过模拟 HTTP 走通搜索、Images 生成、multipart 编辑、原生 GIF、结果落盘和投递；不访问真实账号。它另验证人格禁用和权限拒绝。`tests/test_page.py` 检查保存冲突、失败回滚、秘密替换和能力清除；宿主路由检查基于指定源码的实际注册和请求绑定实现，可通过 `OPENAI_NATIVE_ASTRBOT_SOURCE` 指定源码目录。浏览器使用模拟宿主数据检查页面草稿与主题，不能称为真实 AstrBot 面板登录流程通过。
+
+QQ 官方用例加载真实 `QQOfficialMessageEvent`、botpy 群聊与私聊消息，并模拟资源上传和消息发送 API。检查搜索、生图、附图编辑、GIF 原文件、原消息回复目标，以及发送异常后的投递状态。身份回归另检查机器人自身 ID 变化时的任务和额度归属，以及 @ 门禁对原始接收 Bot 的匹配。
 
 飞书专项检查使用真实 `LarkMessageEvent`、适配器图片与引用解析、SDK 请求模型，模拟 SDK 网络回执。覆盖群聊与私聊、固定命令与工具调用、附图与引用图编辑、同用户近期参考图、跨用户与跨会话隔离、原始 GIF 上传及发送拒绝。`tests/test_lark.py` 另覆盖四种图片格式的原文件一致性、上传与发送两阶段的拒绝/缺失回执/超时/取消，以及多图部分投递失败。任务取消与额度结算继续由公共服务回归覆盖。
 
